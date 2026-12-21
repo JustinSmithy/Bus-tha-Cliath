@@ -16434,7 +16434,7 @@ window.__nsync = SYNC;
   function stLabel(s){ return { off: 'Off', synced: 'Synced', syncing: 'Syncing…', pending: 'Changes waiting', offline: 'Offline — changes waiting', attention: 'Needs attention' }[s.state] || s.state; }
   function pill(s){ return '<span class="nsy-pill ' + s.state + '" role="status"><i></i>' + E(stLabel(s)) + '</span>'; }
 
-  var BUILD = 'Release N-I · NOCTURNE · Production migration · 21 Dec 2026 · Fix 15 (live buses)'; window.__nsBuild = BUILD;
+  var BUILD = 'Release N-I · NOCTURNE · Production migration · 21 Dec 2026 · Fix 16 (live buses)'; window.__nsBuild = BUILD;
   function buildLine(s){ return '<p class="nss-note nsy-build">App version <b>' + E(BUILD) + '</b>' + (s && s.srv && s.srv !== '0' ? ' · Cloud Worker <b>' + E(s.srv) + '</b> (as last seen)' : '') + '</p>'; }
 
   /* ---------- panel ---------- */
@@ -19151,6 +19151,16 @@ document.getElementById('sendBackupBtn').addEventListener('click', function(){ e
           var at = p.at + Math.round((o[si] - o[a]) * 60), k = p.trip || p.stop + p.at;
           if(!best[k] || a > best[k].a) best[k] = { a: a, row: { route: st.route, at: at, delay_s: p.delay_s, est: true, via: p.stop } };
         });
+        /* buses the feed has not given a clock time for yet (e.g. not left the terminus): timetable start time + the stop's gap + the bus's delay */
+        var nd = new Date(now), mid = new Date(nd.getFullYear(), nd.getMonth(), nd.getDate()).getTime();
+        (st.road.pending || []).forEach(function(p){
+          if(p.dir != null && v.d != null && +p.dir !== +v.d) return;
+          var m = /^(\d+):(\d+)/.exec(p.start || ''); if(!m) return; var ss = (+m[1]) * 3600 + (+m[2]) * 60; if(ss < 0 || !isFinite(ss)) return;
+          var base = (nd.getHours() < 5 && ss >= 18 * 3600) ? mid - 86400000 : mid, hr = Math.floor(ss / 3600) % 24;
+          var o = (hr >= 20 || hr < 5) ? v.o : v.n; if(!o || o[si] == null) return;
+          var at = Math.round((base + ss * 1000 + o[si] * 60000) / 1000) + (p.delay_s || 0);
+          best['p' + p.trip] = { a: -1, row: { route: st.route, at: at, delay_s: p.delay_s, est: true, via: 'start' } };
+        });
         return Object.keys(best).map(function(k){ return best[k].row; }).filter(function(r){ return r.at * 1000 > now - 60000 && r.at * 1000 < now + 5400000; });
       }
       function allRows(now){
@@ -19179,7 +19189,7 @@ document.getElementById('sendBackupBtn').addEventListener('click', function(){ e
         S.live(stop).then(function(r){ if(stop !== st.stop) return; st.rows = (r && r.arrivals) || []; st.diag = (r && r.diag) || null; st.at = Date.now(); st.err = null; }, function(e){ if(stop !== st.stop) return; st.err = e || {}; }).then(function(){
           if(!S.liveRoute || st.err || stop !== st.stop){ st.busy = false; paint(); return; }
           var rt = st.route;
-          return S.liveRoute(rt).then(function(r){ if(stop === st.stop && rt === st.route) st.road = { route: rt, preds: (r && r.preds) || [] }; }, function(){ if(stop === st.stop) st.road = null; }).then(function(){ st.busy = false; paint(); });
+          return S.liveRoute(rt).then(function(r){ if(stop === st.stop && rt === st.route) st.road = { route: rt, preds: (r && r.preds) || [], pending: (r && r.pending) || [] }; }, function(){ if(stop === st.stop) st.road = null; }).then(function(){ st.busy = false; paint(); });
         });
       }
       function roadHtml(){
