@@ -16383,6 +16383,7 @@ var SYNC = (function(){
     importKeys: function(){ return api('GET', '/v1/import-keys'); },
     createImportKey: function(label){ return api('POST', '/v1/import-keys', { label: label || 'Import key' }); },
     revokeImportKey: function(id){ return api('DELETE', '/v1/import-keys/' + encodeURIComponent(id)); },
+    liveRoute: function(route){ return api('GET', '/v1/live?route=' + encodeURIComponent(String(route || ''))); },
     live: function(stopId){ return api('GET', '/v1/live?stop=' + encodeURIComponent(String(stopId || ''))); },
     snapshots: function(){ return api('GET', '/v1/snapshots'); },
     snapshot: function(day){ return api('GET', '/v1/snapshots/' + encodeURIComponent(day)); },
@@ -16433,7 +16434,7 @@ window.__nsync = SYNC;
   function stLabel(s){ return { off: 'Off', synced: 'Synced', syncing: 'Syncing…', pending: 'Changes waiting', offline: 'Offline — changes waiting', attention: 'Needs attention' }[s.state] || s.state; }
   function pill(s){ return '<span class="nsy-pill ' + s.state + '" role="status"><i></i>' + E(stLabel(s)) + '</span>'; }
 
-  var BUILD = 'Release N-I · NOCTURNE · Production migration · 21 Dec 2026 · Fix 13 (live buses)'; window.__nsBuild = BUILD;
+  var BUILD = 'Release N-I · NOCTURNE · Production migration · 21 Dec 2026 · Fix 14 (live buses)'; window.__nsBuild = BUILD;
   function buildLine(s){ return '<p class="nss-note nsy-build">App version <b>' + E(BUILD) + '</b>' + (s && s.srv && s.srv !== '0' ? ' · Cloud Worker <b>' + E(s.srv) + '</b> (as last seen)' : '') + '</p>'; }
 
   /* ---------- panel ---------- */
@@ -19136,17 +19137,18 @@ document.getElementById('sendBackupBtn').addEventListener('click', function(){ e
         else if(df && remembered){ st.route = df.route; st.dir = df.dir; st.stop = remembered; }
         else if(df){ st.route = df.route; st.dir = df.dir; st.stop = df.stop; }
         else if(!st.route){ var k = Object.keys(D.routes)[0]; st.route = (P.last && D.routes[P.last.route]) ? P.last.route : k; st.dir = P.last ? P.last.dir || 0 : 0; st.stop = P.last ? P.last.stop : ''; }
-        st.rows = null; st.err = null; syncSel();
+        st.rows = null; st.road = null; st.err = null; syncSel();
       }
       function paint(){
         var now = Date.now(), h = '';
         if(st.err){ h = '<p class="nsarr-msg">' + esc(problemText(st.err)) + '</p>'; if(st.rows && st.rows.length) h += '<p class="nsarr-msg dim">Last update ' + esc(hm(st.at)) + ' (old):</p>'; }
         if(st.rows){
           var rows = st.rows.filter(function(r){ return r.at * 1000 > now - 60000; });
-          if(!rows.length && !st.err) h += '<p class="nsarr-msg">No live buses listed for this stop in the next 90 minutes.</p>'; if(st.diag) h += '<p class="nsarr-msg dim">Feed check: ' + esc(st.diag.trips) + ' trips read, ' + esc(st.diag.events) + ' predictions on your routes across ' + esc(st.diag.stops) + ' stops' + (st.diag.other_routes && st.diag.other_routes.length ? '. Route ids seen: ' + esc(st.diag.other_routes.join(', ')) : '') + '.</p>';
+          if(!rows.length && !st.err) h += '<p class="nsarr-msg">No live buses listed for this stop in the next 90 minutes.</p>'; if(st.diag) h += '<p class="nsarr-msg dim">Feed check: ' + esc(st.diag.trips) + ' trips read, ' + esc(st.diag.events) + ' predictions on your routes across ' + esc(st.diag.stops) + ' stops' + (st.diag.stop_updates != null ? ' (' + esc(st.diag.matched_trips) + ' of your buses in the feed, ' + esc(st.diag.stop_updates) + ' stop updates, ' + esc(st.diag.with_time) + ' with a time)' : '') + (st.diag.other_routes && st.diag.other_routes.length ? '. Route ids seen: ' + esc(st.diag.other_routes.join(', ')) : '') + '.</p>';
           h += rows.map(function(r){ var m = Math.max(0, Math.round((r.at * 1000 - now) / 60000)), dl = r.delay_s, d = dl == null ? '' : dl >= 120 ? Math.round(dl / 60) + ' min late' : dl <= -120 ? Math.round(-dl / 60) + ' min early' : 'on time';
             return '<div class="nsarr-r"><span class="nsarr-rt">' + esc(r.route) + '</span><span class="nsarr-m"><b>' + (m < 1 ? 'Due' : m + ' min') + '</b><small>' + esc(hm(r.at * 1000)) + (d ? ' · ' + esc(d) : '') + '</small></span></div>'; }).join('');
         } else if(!st.err){ h = '<p class="nsarr-msg">' + (st.busy ? 'Checking…' : 'Open to load live times.') + '</p>'; }
+        if(st.rows && !st.err) h += roadHtml();
         list.innerHTML = h; $('.nsarr-up').textContent = st.at ? 'Updated ' + hm(st.at) : '';
         var first = st.rows && st.rows.filter(function(r){ return r.at * 1000 > now - 60000; })[0];
         sum.textContent = body.hidden ? (first ? first.route + ' ' + (Math.max(0, Math.round((first.at * 1000 - now) / 60000)) < 1 ? 'due' : 'in ' + Math.max(0, Math.round((first.at * 1000 - now) / 60000)) + ' min') : '') : '';
@@ -19156,7 +19158,26 @@ document.getElementById('sendBackupBtn').addEventListener('click', function(){ e
         if(!S || !S.live){ st.err = { code: 'no_cloud' }; paint(); return; }
         if(navigator.onLine === false){ st.err = { code: 'offline' }; paint(); return; }
         st.busy = true; var stop = st.stop; paint();
-        S.live(stop).then(function(r){ if(stop !== st.stop) return; st.rows = (r && r.arrivals) || []; st.diag = (r && r.diag) || null; st.at = Date.now(); st.err = null; }, function(e){ if(stop !== st.stop) return; st.err = e || {}; }).then(function(){ st.busy = false; paint(); });
+        S.live(stop).then(function(r){ if(stop !== st.stop) return; st.rows = (r && r.arrivals) || []; st.diag = (r && r.diag) || null; st.at = Date.now(); st.err = null; }, function(e){ if(stop !== st.stop) return; st.err = e || {}; }).then(function(){
+          if(!S.liveRoute || st.err || stop !== st.stop){ st.busy = false; paint(); return; }
+          var rt = st.route;
+          return S.liveRoute(rt).then(function(r){ if(stop === st.stop && rt === st.route) st.road = { route: rt, preds: (r && r.preds) || [] }; }, function(){ if(stop === st.stop) st.road = null; }).then(function(){ st.busy = false; paint(); });
+        });
+      }
+      function roadHtml(){
+        if(!st.road || st.road.route !== st.route) return '';
+        var seq = ((D.routes[st.route] || [])[st.dir] || { s: [] }).s, si = seq.indexOf(st.stop); if(si < 0) return '';
+        var now = Date.now(), best = {};
+        st.road.preds.forEach(function(p){
+          var i = seq.indexOf(p.stop); if(i < 0 || i > si || p.at * 1000 < now - 120000) return;
+          var k = p.trip || p.stop + p.at; if(!best[k] || i > best[k].i) best[k] = { i: i, p: p };
+        });
+        var list = Object.keys(best).map(function(k){ return best[k]; }).sort(function(a, b){ return b.i - a.i; }).slice(0, 3);
+        if(!list.length) return '<p class="nsarr-msg dim">No buses on route ' + esc(st.route) + ' are listed heading for this stop yet.</p>';
+        return '<p class="nsarr-msg dim">On the road, heading this way (not yet at your stop):</p>' + list.map(function(x){
+          var nm = (D.stops[x.p.stop] || ['', x.p.stop])[1], dl = x.p.delay_s, d = dl == null ? '' : dl >= 120 ? ' · ' + Math.round(dl / 60) + ' min late' : dl <= -120 ? ' · ' + Math.round(-dl / 60) + ' min early' : '';
+          return '<div class="nsarr-r"><span class="nsarr-rt">' + esc(st.route) + '</span><span class="nsarr-m"><b>' + hm(x.p.at * 1000) + '</b><small>at ' + esc(nm) + ' · ' + (si - x.i) + ' stop' + (si - x.i === 1 ? '' : 's') + ' before yours' + esc(d) + '</small></span></div>';
+        }).join('');
       }
       function remember(){ P = pref(); P.last = { route: st.route, dir: st.dir, stop: st.stop }; P.pick = P.pick || {}; P.pick[st.route + '|' + st.dir] = st.stop; savePref(P); }
       function tick(){
